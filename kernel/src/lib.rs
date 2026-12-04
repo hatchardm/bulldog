@@ -292,22 +292,47 @@ pub fn kernel_init(
     init_fd_table_with_std();
     info!("FD table initialized");
 
-    #[cfg(feature = "scheduler_test")]
+   #[cfg(feature = "scheduler_test")]
 {
     use crate::process;
     use crate::scheduler;
 
     let p1 = process::create_process("sched_test_1");
     let p2 = process::create_process("sched_test_2");
+    let p3 = process::create_process("sched_waiting");
+    process::mark_waiting(p3);
 
     process::set_current_pid(p1);
     process::mark_running(p1);
 
-    scheduler::dump_scheduler_state();
+   info!("=== TEST: Initial State ===");
+   scheduler::dump_scheduler_state();
 
-    scheduler::schedule();
+   info!("=== TEST: Sleep PID 2 ===");
+   scheduler::sleep_process(p2);
+   scheduler::dump_scheduler_state();
 
-    scheduler::dump_scheduler_state();
+   info!("=== TEST: Wake PID 2 ===");
+   scheduler::wake_process(p2);
+   scheduler::dump_scheduler_state();
+
+   info!("=== TEST: Yield ===");
+   scheduler::yield_now();
+
+   x86_64::instructions::interrupts::disable();
+   scheduler::dump_scheduler_state();
+   x86_64::instructions::interrupts::enable();
+
+
+   info!("=== TEST: Deferred Schedule ===");
+
+   x86_64::instructions::interrupts::disable();
+
+   scheduler::request_schedule();
+   scheduler::process_pending_schedule();
+   scheduler::dump_scheduler_state();
+
+   x86_64::instructions::interrupts::enable();
 }
 
 // ------------------------------------------------------------------

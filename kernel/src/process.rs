@@ -10,6 +10,7 @@ pub type Pid = u64;
 pub enum ProcessState {
     Ready,
     Running,
+    Waiting,
     Exited,
 }
 
@@ -124,4 +125,8 @@ pub fn mark_exited(
         proc.state = ProcessState::Exited;
         proc.exit_code = Some(exit_code);
     }
+}
+
+pub fn mark_waiting(pid: Pid) {
+    set_process_state(pid, ProcessState::Waiting);
 }

@@ -1,6 +1,10 @@
 // File: kernel/src/scheduler.rs
 
 use log::info;
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
 
 use crate::process::{
     current_pid,
@@ -13,6 +17,9 @@ use crate::process::{
 };
 
 const SCHED_INTERVAL: u64 = 1000;
+static SCHED_PENDING: AtomicBool = AtomicBool::new(false);
+
+
 
 /// Return the first READY process found in the process table.
 pub fn next_ready_pid() -> Option<Pid> {
@@ -62,24 +69,13 @@ pub fn schedule() -> Option<Pid> {
 pub fn scheduler_tick() {
     let ticks = crate::time::get_ticks();
 
-    if ticks % 1000 == 0 {
-        log::info!(
-            "[SCHED] tick={} current={} ready={} running={} exited={}",
-            ticks,
-            current_pid(),
-            runnable_count(),
-            running_count(),
-            exited_count(),
-        );
-    }
-
     if ticks % SCHED_INTERVAL == 0 {
         log::info!(
             "[SCHED] scheduling opportunity tick={}",
             ticks
         );
 
-        schedule();
+       // request_schedule();
     }
 }
 
@@ -91,11 +87,22 @@ pub fn dump_scheduler_state() {
     info!("=== SCHEDULER ===");
     info!("current_pid={}", current);
 
+    
+    let ready = runnable_count();
+
+    let running = running_count();
+
+    let waiting = waiting_count();
+
+    let exited = exited_count();
+
+
     info!(
-        "ready={} running={} exited={}",
-        runnable_count(),
-        running_count(),
-        exited_count()
+        "ready={} running={} waiting={} exited={}",
+        ready,
+        running,
+        waiting,
+        exited,
     );
 
     let table = PROCESS_TABLE.lock();
@@ -139,3 +146,72 @@ pub fn exited_count() -> usize {
         .count()
 }
 
+pub fn waiting_count() -> usize {
+    let table = PROCESS_TABLE.lock();
+
+    table
+        .iter()
+        .filter(|p| p.state == ProcessState::Waiting)
+        .count()
+}
+
+pub fn sleep_process(pid: Pid) {
+    set_process_state(pid, ProcessState::Waiting);
+
+    info!(
+        "[SCHED] pid={} -> Waiting",
+        pid
+    );
+}
+
+pub fn wake_process(pid: Pid) {
+    set_process_state(pid, ProcessState::Ready);
+
+    info!(
+        "[SCHED] pid={} -> Ready",
+        pid
+    );
+}
+
+pub fn yield_now() {
+    info!(
+        "[SCHED] yield requested by pid={}",
+        current_pid()
+    );
+
+    schedule();
+}
+
+pub fn request_schedule() {
+
+    SCHED_PENDING.store(
+        true,
+        Ordering::SeqCst
+    );
+
+}
+
+pub fn scheduling_pending() -> bool {
+    SCHED_PENDING.swap(
+        false,
+        Ordering::SeqCst
+    )
+}
+
+pub fn process_pending_schedule() {
+
+    if scheduling_pending() {
+        info!(
+            "[SCHED] processing deferred schedule current={} ready={} running={} waiting={} exited={}",
+            current_pid(),
+            runnable_count(),
+            running_count(),
+            waiting_count(),
+            exited_count(),
+        );
+
+        schedule();
+
+    }
+
+}
