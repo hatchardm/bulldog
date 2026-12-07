@@ -42,7 +42,8 @@ pub fn next_ready_pid() -> Option<Pid> {
 /// No context switching is performed yet.
 pub fn schedule() -> Option<Pid> {
     let current = current_pid();
-    let next = next_ready_pid()?;
+    let next = select_next_process()?;
+
 
     if current == next {
             return Some(next);
@@ -55,6 +56,8 @@ pub fn schedule() -> Option<Pid> {
 
     mark_running(next);
     set_current_pid(next);
+
+    validate_scheduler();
 
     info!(
         "[SCHED] pid={} -> pid={}",
@@ -158,6 +161,8 @@ pub fn waiting_count() -> usize {
 pub fn sleep_process(pid: Pid) {
     set_process_state(pid, ProcessState::Waiting);
 
+    validate_scheduler();
+
     info!(
         "[SCHED] pid={} -> Waiting",
         pid
@@ -166,6 +171,8 @@ pub fn sleep_process(pid: Pid) {
 
 pub fn wake_process(pid: Pid) {
     set_process_state(pid, ProcessState::Ready);
+
+    validate_scheduler();
 
     info!(
         "[SCHED] pid={} -> Ready",
@@ -215,3 +222,49 @@ pub fn process_pending_schedule() {
     }
 
 }
+
+pub fn validate_scheduler() {
+    let running = running_count();
+
+    if running > 1 {
+        info!(
+            "[SCHED] ERROR: {} processes marked Running",
+            running
+        );
+    }
+
+    if running == 0 {
+        info!(
+            "[SCHED] WARNING: no Running process"
+        );
+    }
+}
+
+pub fn has_runnable_processes() -> bool {
+    runnable_count() > 0
+}
+
+pub fn is_runnable(pid: Pid) -> bool {
+    let table = PROCESS_TABLE.lock();
+
+    table.iter().any(|p|
+        p.pid == pid &&
+        p.state == ProcessState::Ready
+    )
+}
+
+pub fn current_process_is_running() -> bool {
+    let current = current_pid();
+
+    let table = PROCESS_TABLE.lock();
+
+    table.iter().any(|p|
+        p.pid == current &&
+        p.state == ProcessState::Running
+    )
+}
+
+pub fn select_next_process() -> Option<Pid> {
+    next_ready_pid()
+}
+
