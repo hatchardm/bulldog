@@ -3,6 +3,7 @@
 use log::info;
 use core::sync::atomic::{
     AtomicBool,
+    AtomicU64,
     Ordering,
 };
 
@@ -17,6 +18,7 @@ use crate::process::{
 };
 
 const SCHED_INTERVAL: u64 = 1000;
+static LAST_SELECTED_PID: AtomicU64 = AtomicU64::new(0);
 static SCHED_PENDING: AtomicBool = AtomicBool::new(false);
 
 
@@ -25,10 +27,37 @@ static SCHED_PENDING: AtomicBool = AtomicBool::new(false);
 pub fn next_ready_pid() -> Option<Pid> {
     let table = PROCESS_TABLE.lock();
 
-    table
+    let len = table.len();
+
+    if len == 0 {
+        return None;
+    }
+
+    let last =
+        LAST_SELECTED_PID.load(Ordering::SeqCst);
+
+    let start_index = table
         .iter()
-        .find(|p| p.state == ProcessState::Ready)
-        .map(|p| p.pid)
+        .position(|p| p.pid == last)
+        .map(|i| (i + 1) % len)
+        .unwrap_or(0);
+
+    for offset in 0..len {
+        let index = (start_index + offset) % len;
+
+        let proc = &table[index];
+
+        if proc.state == ProcessState::Ready {
+            LAST_SELECTED_PID.store(
+                proc.pid,
+                Ordering::SeqCst,
+            );
+
+            return Some(proc.pid);
+        }
+    }
+
+    None
 }
 
 /// Simple cooperative scheduler.
