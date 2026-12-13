@@ -292,6 +292,7 @@ pub fn kernel_init(
     init_fd_table_with_std();
     info!("FD table initialized");
 
+// Option 8 tests
    #[cfg(feature = "scheduler_test")]
 {
     use crate::process;
@@ -334,7 +335,16 @@ scheduler::dump_scheduler_state();
 
 x86_64::instructions::interrupts::enable();
 
+info!("=== TEST: Scheduler Stats ===");
+
+x86_64::instructions::interrupts::disable();
+scheduler::scheduler_stats();
+scheduler::scheduler_summary();
+x86_64::instructions::interrupts::enable();
+
+
 info!("=== TEST COMPLETE ===");
+
 
 }
 

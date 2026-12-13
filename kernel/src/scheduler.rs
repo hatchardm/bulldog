@@ -1,6 +1,7 @@
 // File: kernel/src/scheduler.rs
 
 use log::info;
+use alloc::string::String;
 use core::sync::atomic::{
     AtomicBool,
     AtomicU64,
@@ -267,6 +268,20 @@ pub fn validate_scheduler() {
             "[SCHED] WARNING: no Running process"
         );
     }
+
+    if current_pid() == 0 {
+        info!(
+            "[SCHED] WARNING: CURRENT_PID is 0"
+        );
+    }
+
+    if current_pid() != 0 &&
+       !current_process_is_running()
+    {
+        info!(
+            "[SCHED] WARNING: CURRENT_PID is not Running"
+        );
+    }
 }
 
 pub fn has_runnable_processes() -> bool {
@@ -297,3 +312,51 @@ pub fn select_next_process() -> Option<Pid> {
     next_ready_pid()
 }
 
+pub fn total_processes() -> usize {
+    let table = PROCESS_TABLE.lock();
+    table.len()
+}
+
+pub fn current_process_name() -> Option<String> {
+    let current = current_pid();
+
+    let table = PROCESS_TABLE.lock();
+
+    table
+        .iter()
+        .find(|p| p.pid == current)
+        .map(|p| p.name.clone())
+}
+
+pub fn scheduler_stats() {
+    info!("=== SCHEDULER STATS ===");
+
+    info!(
+        "total={} ready={} running={} waiting={} exited={}",
+        total_processes(),
+        runnable_count(),
+        running_count(),
+        waiting_count(),
+        exited_count(),
+    );
+
+    if let Some(name) = current_process_name() {
+        info!(
+            "current_pid={} current_name={}",
+            current_pid(),
+            name
+        );
+    }
+
+    info!("=======================");
+}
+
+pub fn scheduler_summary() {
+    if let Some(name) = current_process_name() {
+        info!(
+            "[SCHED] current={} ({})",
+            current_pid(),
+            name
+        );
+    }
+}
