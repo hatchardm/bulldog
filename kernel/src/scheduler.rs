@@ -269,18 +269,32 @@ pub fn validate_scheduler() {
         );
     }
 
-    if current_pid() == 0 {
+    let current = current_pid();
+
+    if current == 0 {
         info!(
             "[SCHED] WARNING: CURRENT_PID is 0"
         );
+        return;
     }
 
-    if current_pid() != 0 &&
-       !current_process_is_running()
-    {
-        info!(
-            "[SCHED] WARNING: CURRENT_PID is not Running"
-        );
+    match process_state(current) {
+        Some(ProcessState::Running) => {}
+
+        Some(state) => {
+            info!(
+                "[SCHED] WARNING: CURRENT_PID={} state={:?}",
+                current,
+                state
+            );
+        }
+
+        None => {
+            info!(
+                "[SCHED] WARNING: CURRENT_PID={} not found",
+                current
+            );
+        }
     }
 }
 
@@ -318,14 +332,7 @@ pub fn total_processes() -> usize {
 }
 
 pub fn current_process_name() -> Option<String> {
-    let current = current_pid();
-
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .find(|p| p.pid == current)
-        .map(|p| p.name.clone())
+    process_name(current_pid())
 }
 
 pub fn scheduler_stats() {
@@ -359,4 +366,42 @@ pub fn scheduler_summary() {
             name
         );
     }
+}
+
+pub fn process_exists(pid: Pid) -> bool {
+    let table = PROCESS_TABLE.lock();
+
+    table.iter().any(|p| p.pid == pid)
+}
+
+pub fn process_state(
+    pid: Pid,
+) -> Option<ProcessState> {
+    let table = PROCESS_TABLE.lock();
+
+    table
+        .iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.state)
+}
+
+pub fn process_name(
+    pid: Pid,
+) -> Option<String> {
+    let table = PROCESS_TABLE.lock();
+
+    table
+        .iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.name.clone())
+}
+
+pub fn scheduler_audit() {
+    info!("=== SCHEDULER AUDIT ===");
+
+    validate_scheduler();
+
+    scheduler_stats();
+
+    info!("=======================");
 }
