@@ -526,10 +526,32 @@ fn alloc_error_handler(layout: alloc::alloc::Layout) -> ! {
 
 /// Kernel idle loop.
 pub fn hlt_loop() -> ! {
-    let mut wd = crate::time::Watchdog::new(5000u64, 3u32, 2u32);
+    use x86_64::instructions::interrupts;
+
+    let mut wd =
+        crate::time::Watchdog::new(5000u64, 3u32, 2u32);
 
     loop {
-        unsafe { core::arch::asm!("hlt"); }
+        interrupts::disable();
+
+        #[cfg(feature = "scheduler_test")]
+        {
+            if crate::scheduler::is_schedule_pending() {
+                interrupts::enable();
+
+                crate::scheduler::process_pending_schedule();
+
+                wd.check();
+
+                #[cfg(not(feature = "syscall_tests"))]
+                crate::time::health_check(1000);
+
+                continue;
+            }
+        }
+
+        interrupts::enable_and_hlt();
+
         wd.check();
 
         #[cfg(not(feature = "syscall_tests"))]

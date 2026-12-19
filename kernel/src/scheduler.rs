@@ -473,3 +473,7 @@ fn find_next_ready_index(
 
     None
 }
+
+pub fn is_schedule_pending() -> bool {
+    SCHED_PENDING.load(Ordering::SeqCst)
+}
