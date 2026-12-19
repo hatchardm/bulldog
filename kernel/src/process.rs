@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 use spin::Mutex;
 use log::info;
+use x86_64::instructions::interrupts;
 
 pub type Pid = u64;
 
@@ -39,19 +40,24 @@ pub fn allocate_pid() -> Pid {
 pub fn create_process(name: &str) -> Pid {
     let pid = allocate_pid();
 
-    PROCESS_TABLE.lock().push(Process {
+    let process = Process {
         pid,
         state: ProcessState::Ready,
         name: String::from(name),
         entry: 0,
         stack_top: 0,
         exit_code: None,
+    };
+
+    with_process_table(|table| {
+        table.push(process);
     });
 
     info!("PID {} created for {}", pid, name);
 
     pid
 }
+
 
 pub fn dump_process_table() {
     let table = PROCESS_TABLE.lock();
@@ -78,12 +84,14 @@ pub fn update_process_execution(
     entry: u64,
     stack_top: u64,
 ) {
-    let mut table = PROCESS_TABLE.lock();
-
-    if let Some(proc) = table.iter_mut().find(|p| p.pid == pid) {
-        proc.entry = entry;
-        proc.stack_top = stack_top;
-    }
+    with_process_table(|table| {
+        if let Some(proc) =
+            table.iter_mut().find(|p| p.pid == pid)
+        {
+            proc.entry = entry;
+            proc.stack_top = stack_top;
+        }
+    });
 }
 
 static CURRENT_PID: AtomicU64 = AtomicU64::new(0);
@@ -100,13 +108,13 @@ pub fn set_process_state(
     pid: Pid,
     state: ProcessState,
 ) {
-    let mut table = PROCESS_TABLE.lock();
-
-    if let Some(proc) =
-        table.iter_mut().find(|p| p.pid == pid)
-    {
-        proc.state = state;
-    }
+    with_process_table(|table| {
+        if let Some(proc) =
+            table.iter_mut().find(|p| p.pid == pid)
+        {
+            proc.state = state;
+        }
+    });
 }
 
 pub fn mark_running(pid: Pid) {
@@ -117,16 +125,25 @@ pub fn mark_exited(
     pid: Pid,
     exit_code: u64,
 ) {
-    let mut table = PROCESS_TABLE.lock();
-
-    if let Some(proc) =
-        table.iter_mut().find(|p| p.pid == pid)
-    {
-        proc.state = ProcessState::Exited;
-        proc.exit_code = Some(exit_code);
-    }
+    with_process_table(|table| {
+        if let Some(proc) =
+            table.iter_mut().find(|p| p.pid == pid)
+        {
+            proc.state = ProcessState::Exited;
+            proc.exit_code = Some(exit_code);
+        }
+    });
 }
 
 pub fn mark_waiting(pid: Pid) {
     set_process_state(pid, ProcessState::Waiting);
+}
+
+pub fn with_process_table<R>(
+    f: impl FnOnce(&mut Vec<Process>) -> R,
+) -> R {
+    interrupts::without_interrupts(|| {
+        let mut table = PROCESS_TABLE.lock();
+        f(&mut table)
+    })
 }

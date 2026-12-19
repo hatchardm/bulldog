@@ -16,6 +16,7 @@
 #![test_runner(crate::test_runner)]
 #![reexport_test_harness_main = "test_main"]
 
+
 extern crate alloc;
 extern crate rlibc;
 
@@ -86,6 +87,7 @@ use crate::allocator::init_heap;
 use crate::elf::types::Elf64_Ehdr;
 use crate::elf::loader::{validate_elf_header, get_program_headers, load_segments};
 use crate::user_mode::enter_user_mode;
+
 
 static mut FAT_ADDR: u64 = 0;
 static mut FAT_SIZE: u64 = 0;
@@ -295,8 +297,6 @@ pub fn kernel_init(
 // Option 8 tests
    #[cfg(feature = "scheduler_test")]
 {
-    use crate::process;
-    use crate::scheduler;
 
 let p1 = process::create_process("sched_test_1");
 let p2 = process::create_process("sched_test_2");

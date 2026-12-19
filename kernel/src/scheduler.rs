@@ -8,6 +8,7 @@ use core::sync::atomic::{
     Ordering,
 };
 
+use alloc::vec::Vec;
 use crate::process::{
     current_pid,
     set_current_pid,
@@ -26,39 +27,13 @@ static SCHED_PENDING: AtomicBool = AtomicBool::new(false);
 
 /// Return the first READY process found in the process table.
 pub fn next_ready_pid() -> Option<Pid> {
-    let table = PROCESS_TABLE.lock();
+    crate::process::with_process_table(|table| {
+        let last = LAST_SELECTED_PID.load(Ordering::SeqCst);
 
-    let len = table.len();
+        let index = find_next_ready_index(table, last)?;
 
-    if len == 0 {
-        return None;
-    }
-
-    let last =
-        LAST_SELECTED_PID.load(Ordering::SeqCst);
-
-    let start_index = table
-        .iter()
-        .position(|p| p.pid == last)
-        .map(|i| (i + 1) % len)
-        .unwrap_or(0);
-
-    for offset in 0..len {
-        let index = (start_index + offset) % len;
-
-        let proc = &table[index];
-
-        if proc.state == ProcessState::Ready {
-            LAST_SELECTED_PID.store(
-                proc.pid,
-                Ordering::SeqCst,
-            );
-
-            return Some(proc.pid);
-        }
-    }
-
-    None
+        Some(table[index].pid)
+    })
 }
 
 /// Simple cooperative scheduler.
@@ -71,31 +46,80 @@ pub fn next_ready_pid() -> Option<Pid> {
 ///
 /// No context switching is performed yet.
 pub fn schedule() -> Option<Pid> {
-    let current = current_pid();
-    let next = select_next_process()?;
+    let transition =
+        crate::process::with_process_table(|table| {
 
+            let current = current_pid();
 
-    if current == next {
-            return Some(next);
-        }
+            let last =
+                LAST_SELECTED_PID.load(Ordering::SeqCst);
 
+            // Confirm the recorded current process
+            // is actually Running.
+            if current != 0 {
+                let valid_current = table.iter().any(|p| {
+                    p.pid == current
+                        && p.state == ProcessState::Running
+                });
 
-    if current != 0 && current != next {
-        set_process_state(current, ProcessState::Ready);
+                if !valid_current {
+                    return None;
+                }
+            } else if table.iter().any(|p| {
+                p.state == ProcessState::Running
+            }) {
+                return None;
+            }
+
+            // Find the next Ready process.
+            let next_index =
+                find_next_ready_index(table, last)?;
+
+            let next = table[next_index].pid;
+
+            // Move the previous Running process
+            // back to Ready.
+            if current != 0 {
+                if let Some(proc) = table
+                    .iter_mut()
+                    .find(|p| p.pid == current)
+                {
+                    proc.state = ProcessState::Ready;
+                }
+            }
+
+            // Mark the selected process Running.
+            table[next_index].state =
+                ProcessState::Running;
+
+            // Commit scheduler ownership.
+            set_current_pid(next);
+
+            // Advance round-robin cursor only
+            // after successful selection.
+            LAST_SELECTED_PID.store(
+                next,
+                Ordering::SeqCst,
+            );
+
+            Some((current, next))
+        });
+
+    // The process-table lock has been released.
+
+    if let Some((current, next)) = transition {
+        info!(
+            "[SCHED] pid={} -> pid={}",
+            current,
+            next
+        );
+
+        validate_scheduler();
+
+        Some(next)
+    } else {
+        None
     }
-
-    mark_running(next);
-    set_current_pid(next);
-
-    validate_scheduler();
-
-    info!(
-        "[SCHED] pid={} -> pid={}",
-        current,
-        next
-    );
-
-    Some(next)
 }
 
 /// Future scheduler entry point from timer ticks.
@@ -103,12 +127,7 @@ pub fn scheduler_tick() {
     let ticks = crate::time::get_ticks();
 
     if ticks % SCHED_INTERVAL == 0 {
-        log::info!(
-            "[SCHED] scheduling opportunity tick={}",
-            ticks
-        );
-
-       // request_schedule();
+        request_schedule();
     }
 }
 
@@ -117,18 +136,42 @@ pub fn scheduler_tick() {
 pub fn dump_scheduler_state() {
     let current = current_pid();
 
+    let (ready, running, waiting, exited, snapshot) =
+        crate::process::with_process_table(|table| {
+            let mut ready = 0;
+            let mut running = 0;
+            let mut waiting = 0;
+            let mut exited = 0;
+
+            let mut snapshot =
+                Vec::with_capacity(table.len());
+
+            for proc in table.iter() {
+                match proc.state {
+                    ProcessState::Ready => ready += 1,
+                    ProcessState::Running => running += 1,
+                    ProcessState::Waiting => waiting += 1,
+                    ProcessState::Exited => exited += 1,
+                }
+
+                snapshot.push((
+                    proc.pid,
+                    proc.state,
+                    proc.name.clone(),
+                ));
+            }
+
+            (
+                ready,
+                running,
+                waiting,
+                exited,
+                snapshot,
+            )
+        });
+
     info!("=== SCHEDULER ===");
     info!("current_pid={}", current);
-
-    
-    let ready = runnable_count();
-
-    let running = running_count();
-
-    let waiting = waiting_count();
-
-    let exited = exited_count();
-
 
     info!(
         "ready={} running={} waiting={} exited={}",
@@ -138,14 +181,12 @@ pub fn dump_scheduler_state() {
         exited,
     );
 
-    let table = PROCESS_TABLE.lock();
-
-    for proc in table.iter() {
+    for (pid, state, name) in snapshot.iter() {
         info!(
             "pid={} state={:?} name={}",
-            proc.pid,
-            proc.state,
-            proc.name
+            pid,
+            state,
+            name,
         );
     }
 
@@ -153,39 +194,39 @@ pub fn dump_scheduler_state() {
 }
 
 pub fn runnable_count() -> usize {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .filter(|p| p.state == ProcessState::Ready)
-        .count()
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .filter(|p| p.state == ProcessState::Ready)
+            .count()
+    })
 }
 
 pub fn running_count() -> usize {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .filter(|p| p.state == ProcessState::Running)
-        .count()
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .filter(|p| p.state == ProcessState::Running)
+            .count()
+    })
 }
 
 pub fn exited_count() -> usize {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .filter(|p| p.state == ProcessState::Exited)
-        .count()
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .filter(|p| p.state == ProcessState::Exited)
+            .count()
+    })
 }
 
 pub fn waiting_count() -> usize {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .filter(|p| p.state == ProcessState::Waiting)
-        .count()
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .filter(|p| p.state == ProcessState::Waiting)
+            .count()
+    })
 }
 
 pub fn sleep_process(pid: Pid) {
@@ -220,12 +261,10 @@ pub fn yield_now() {
 }
 
 pub fn request_schedule() {
-
     SCHED_PENDING.store(
         true,
-        Ordering::SeqCst
+        Ordering::SeqCst,
     );
-
 }
 
 pub fn scheduling_pending() -> bool {
@@ -314,12 +353,12 @@ pub fn is_runnable(pid: Pid) -> bool {
 pub fn current_process_is_running() -> bool {
     let current = current_pid();
 
-    let table = PROCESS_TABLE.lock();
-
-    table.iter().any(|p|
-        p.pid == current &&
-        p.state == ProcessState::Running
-    )
+    crate::process::with_process_table(|table| {
+        table.iter().any(|p| {
+            p.pid == current &&
+            p.state == ProcessState::Running
+        })
+    })
 }
 
 pub fn select_next_process() -> Option<Pid> {
@@ -327,8 +366,9 @@ pub fn select_next_process() -> Option<Pid> {
 }
 
 pub fn total_processes() -> usize {
-    let table = PROCESS_TABLE.lock();
-    table.len()
+    crate::process::with_process_table(|table| {
+        table.len()
+    })
 }
 
 pub fn current_process_name() -> Option<String> {
@@ -369,31 +409,32 @@ pub fn scheduler_summary() {
 }
 
 pub fn process_exists(pid: Pid) -> bool {
-    let table = PROCESS_TABLE.lock();
-
-    table.iter().any(|p| p.pid == pid)
+    crate::process::with_process_table(|table| {
+        table.iter().any(|p| p.pid == pid)
+    })
 }
 
 pub fn process_state(
     pid: Pid,
 ) -> Option<ProcessState> {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .find(|p| p.pid == pid)
-        .map(|p| p.state)
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .find(|p| p.pid == pid)
+            .map(|p| p.state)
+    })
 }
+
 
 pub fn process_name(
     pid: Pid,
 ) -> Option<String> {
-    let table = PROCESS_TABLE.lock();
-
-    table
-        .iter()
-        .find(|p| p.pid == pid)
-        .map(|p| p.name.clone())
+    crate::process::with_process_table(|table| {
+        table
+            .iter()
+            .find(|p| p.pid == pid)
+            .map(|p| p.name.clone())
+    })
 }
 
 pub fn scheduler_audit() {
@@ -404,4 +445,31 @@ pub fn scheduler_audit() {
     scheduler_stats();
 
     info!("=======================");
+}
+
+fn find_next_ready_index(
+    table: &[crate::process::Process],
+    last: Pid,
+) -> Option<usize> {
+    let len = table.len();
+
+    if len == 0 {
+        return None;
+    }
+
+    let start = table
+        .iter()
+        .position(|p| p.pid == last)
+        .map(|i| (i + 1) % len)
+        .unwrap_or(0);
+
+    for offset in 0..len {
+        let index = (start + offset) % len;
+
+        if table[index].state == ProcessState::Ready {
+            return Some(index);
+        }
+    }
+
+    None
 }
