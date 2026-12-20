@@ -22,7 +22,8 @@ use crate::process::{
 const SCHED_INTERVAL: u64 = 1000;
 static LAST_SELECTED_PID: AtomicU64 = AtomicU64::new(0);
 static SCHED_PENDING: AtomicBool = AtomicBool::new(false);
-
+static SCHED_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static SCHED_PROCESSED: AtomicU64 = AtomicU64::new(0);
 
 
 /// Return the first READY process found in the process table.
@@ -261,6 +262,11 @@ pub fn yield_now() {
 }
 
 pub fn request_schedule() {
+    SCHED_REQUESTS.fetch_add(
+        1,
+        Ordering::Relaxed,
+    );
+
     SCHED_PENDING.store(
         true,
         Ordering::SeqCst,
@@ -275,8 +281,12 @@ pub fn scheduling_pending() -> bool {
 }
 
 pub fn process_pending_schedule() {
-
     if scheduling_pending() {
+        SCHED_PROCESSED.fetch_add(
+            1,
+            Ordering::Relaxed,
+        );
+
         info!(
             "[SCHED] processing deferred schedule current={} ready={} running={} waiting={} exited={}",
             current_pid(),
@@ -287,9 +297,7 @@ pub fn process_pending_schedule() {
         );
 
         schedule();
-
     }
-
 }
 
 pub fn validate_scheduler() {
@@ -476,4 +484,25 @@ fn find_next_ready_index(
 
 pub fn is_schedule_pending() -> bool {
     SCHED_PENDING.load(Ordering::SeqCst)
+}
+
+pub fn schedule_request_count() -> u64 {
+    SCHED_REQUESTS.load(Ordering::Relaxed)
+}
+
+pub fn schedule_processed_count() -> u64 {
+    SCHED_PROCESSED.load(Ordering::Relaxed)
+}
+
+pub fn scheduler_request_stats() {
+    info!("=== SCHEDULER REQUEST STATS ===");
+
+    info!(
+        "requests={} processed={} pending={}",
+        schedule_request_count(),
+        schedule_processed_count(),
+        is_schedule_pending(),
+    );
+
+    info!("===============================");
 }

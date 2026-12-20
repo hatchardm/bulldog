@@ -350,6 +350,14 @@ scheduler::scheduler_audit();
 
 x86_64::instructions::interrupts::enable();
 
+info!("=== TEST: Scheduler Request Stats ===");
+
+x86_64::instructions::interrupts::disable();
+
+scheduler::scheduler_request_stats();
+
+x86_64::instructions::interrupts::enable();
+
 
 info!("=== TEST COMPLETE ===");
 
