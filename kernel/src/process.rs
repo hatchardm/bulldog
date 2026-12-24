@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use spin::Mutex;
 use log::info;
 use x86_64::instructions::interrupts;
+use crate::context::KernelStack;
 
 pub type Pid = u64;
 
@@ -19,13 +20,11 @@ pub enum ProcessState {
 pub struct Process {
     pub pid: Pid,
     pub state: ProcessState,
-
     pub name: String,
-
     pub entry: u64,
     pub stack_top: u64,
-
     pub exit_code: Option<u64>,
+    pub kernel_stack: KernelStack,
 }
 
 static NEXT_PID: AtomicU64 = AtomicU64::new(1);
@@ -47,6 +46,7 @@ pub fn create_process(name: &str) -> Pid {
         entry: 0,
         stack_top: 0,
         exit_code: None,
+        kernel_stack: KernelStack::new(),
     };
 
     with_process_table(|table| {
@@ -146,4 +146,18 @@ pub fn with_process_table<R>(
         let mut table = PROCESS_TABLE.lock();
         f(&mut table)
     })
+}
+
+pub fn dump_kernel_stacks() {
+    with_process_table(|table| {
+        for process in table.iter() {
+            log::info!(
+                "[KSTACK] pid={} base={:#x} top={:#x} size={}",
+                process.pid,
+                process.kernel_stack.base(),
+                process.kernel_stack.top(),
+                process.kernel_stack.size(),
+            );
+        }
+    });
 }

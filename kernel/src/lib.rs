@@ -359,6 +359,10 @@ scheduler::scheduler_request_stats();
 
 x86_64::instructions::interrupts::enable();
 
+info!("=== TEST: Kernel Stack Ownership ===");
+
+crate::process::dump_kernel_stacks();
+
 
 info!("=== TEST COMPLETE ===");
 

@@ -53,3 +53,74 @@ const _: () = {
     assert!(core::mem::offset_of!(KernelContext, r14) == 40);
     assert!(core::mem::offset_of!(KernelContext, r15) == 48);
 };
+
+use alloc::boxed::Box;
+use alloc::alloc::{alloc_zeroed, dealloc, handle_alloc_error};
+use core::alloc::Layout;
+use core::ptr::NonNull;
+
+pub const KERNEL_STACK_SIZE: usize = 64 * 1024;
+pub const KERNEL_STACK_ALIGN: usize = 16;
+
+/// Owns a dedicated, aligned kernel stack.
+///
+/// The allocation remains at a stable address
+/// until KernelStack is dropped.
+#[derive(Debug)]
+pub struct KernelStack {
+    base: NonNull<u8>,
+}
+
+// SAFETY:
+// KernelStack exclusively owns its allocation.
+// Moving ownership between threads does not invalidate
+// the backing memory.
+//
+// Access to Process instances is synchronized through
+// the process-table mutex.
+//
+// The stack must never be freed while actively in use.
+unsafe impl Send for KernelStack {}
+
+impl KernelStack {
+    pub fn new() -> Self {
+        let layout = Layout::from_size_align(
+            KERNEL_STACK_SIZE,
+            KERNEL_STACK_ALIGN,
+        )
+        .expect("Invalid kernel stack layout");
+
+        let ptr = unsafe { alloc_zeroed(layout) };
+
+        let base = NonNull::new(ptr)
+            .unwrap_or_else(|| handle_alloc_error(layout));
+
+        Self { base }
+    }
+
+    pub fn base(&self) -> u64 {
+        self.base.as_ptr() as u64
+    }
+
+    pub fn top(&self) -> u64 {
+        self.base() + KERNEL_STACK_SIZE as u64
+    }
+
+    pub fn size(&self) -> usize {
+        KERNEL_STACK_SIZE
+    }
+}
+
+impl Drop for KernelStack {
+    fn drop(&mut self) {
+        let layout = Layout::from_size_align(
+            KERNEL_STACK_SIZE,
+            KERNEL_STACK_ALIGN,
+        )
+        .expect("Invalid kernel stack layout");
+
+        unsafe {
+            dealloc(self.base.as_ptr(), layout);
+        }
+    }
+}
