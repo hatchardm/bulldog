@@ -68,6 +68,7 @@ pub mod paging;
 pub mod fs;
 pub mod process;
 pub mod scheduler;
+pub mod context;
 
 #[cfg(feature = "syscall_tests")]
 mod tests;
